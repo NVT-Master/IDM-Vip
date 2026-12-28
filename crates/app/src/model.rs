@@ -1044,6 +1044,9 @@ fn tool_snapshot(p: mdm_tools::video::Progress, url: &Url) -> mdm_engine::Snapsh
         finishing: p.merging.flatten(),
         kept: None,
         checksum_warning: None,
+        requested_connections: 0,
+        retries: 0,
+        failed_connections: 0,
     }
 }
 

@@ -87,11 +87,33 @@ pub const MAX_CONNECTIONS: u32 = 32;
 /// explicit opt-in upper bound.
 pub const MAX_CONNECTIONS_UNLOCKED: u32 = 256;
 
+/// How a download opens its connections (V2 adaptive mode).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ConnectionMode {
+    /// Open every connection the limits allow at once (the long-standing behaviour).
+    #[default]
+    Fixed,
+    /// Start with a small pool and add connections in growing batches while bytes flow and no
+    /// connection is retrying; hold the current size when the server stalls or fails. It never
+    /// exceeds the requested/learned/size limit and never shrinks below the connections already
+    /// running. The dynamic planner still splits work among them.
+    Adaptive,
+}
+
+/// Adaptive mode starts with this many connections (at most the requested limit).
+const ADAPTIVE_INITIAL: u32 = 4;
+/// Adaptive mode reviews progress this often and adds connections once data has moved.
+const ADAPTIVE_TICK: Duration = Duration::from_millis(25);
+
 #[derive(Clone, Debug)]
 pub struct Options {
     /// Max simultaneous connections. IDM's default is 8 (notes/ENGINE.md §4). Read through
     /// [`Options::connections`], which keeps it in `1..=MAX_CONNECTIONS_UNLOCKED`.
     pub max_connections: u32,
+    /// Fixed opens `max_connections` at once; Adaptive ramps up from a small pool while data
+    /// flows and the server is healthy (`ConnectionMode`).
+    pub connection_mode: ConnectionMode,
     /// Smallest half a split may leave. IDM split pieces down to ≤ 12.6 KB (lab S4, D-007).
     pub min_split: u64,
     pub connect_timeout: Duration,
@@ -298,6 +320,7 @@ impl Default for Options {
     fn default() -> Self {
         Options {
             max_connections: 8,
+            connection_mode: ConnectionMode::Fixed,
             min_split: 12 * 1024,
             connect_timeout: Duration::from_secs(30),
             read_timeout: Duration::from_secs(30),
@@ -975,6 +998,14 @@ pub struct Snapshot {
     /// hash's kind. The file is kept: a server's hash may be of the object as it stores it, not
     /// of what it sent. A hash the user gave, or a published one, fails the download instead.
     pub checksum_warning: Option<crate::verify::Algo>,
+    /// The connection limit this download asked for (after service caps, before learned/size
+    /// limits): what a UI and a measurement mean by "requested connections".
+    pub requested_connections: u32,
+    /// Transient failures retried so far (probe and every connection).
+    pub retries: u64,
+    /// Connections that gave up after exhausting their retries or met a dead link (not counting
+    /// a connection that retired because the host's learned cap was reached).
+    pub failed_connections: u64,
 }
 
 impl Snapshot {
@@ -987,6 +1018,28 @@ impl Snapshot {
             && self.size.is_none()
             && self.resumable == Some(false)
             && self.downloaded > 0
+    }
+
+    /// Connections currently doing work: connecting, receiving, or waiting to retry. A finished,
+    /// failed or retired connection is not active.
+    pub fn active_connections(&self) -> usize {
+        self.connections
+            .iter()
+            .filter(|c| {
+                matches!(
+                    c.status,
+                    ConnStatus::Connecting | ConnStatus::Receiving | ConnStatus::Retrying(_)
+                )
+            })
+            .count()
+    }
+
+    /// Connections actively receiving data at this snapshot.
+    pub fn receiving_connections(&self) -> usize {
+        self.connections
+            .iter()
+            .filter(|c| matches!(c.status, ConnStatus::Receiving))
+            .count()
     }
 }
 
@@ -1604,6 +1657,9 @@ impl Download {
                 finishing: None,
                 kept: None,
                 checksum_warning: None,
+                requested_connections: 0,
+                retries: 0,
+                failed_connections: 0,
             }),
             seen: Default::default(),
             planner: Mutex::new(None),
@@ -1618,6 +1674,8 @@ impl Download {
             sequential: Default::default(),
             keep: CancellationToken::new(),
             kept: Default::default(),
+            retries: Default::default(),
+            failed_connections: Default::default(),
         });
         let task = tokio::spawn(f(shared.clone(), cancel.clone()));
         Download {
@@ -1772,6 +1830,10 @@ struct Shared {
     keep: CancellationToken,
     /// It did: what arrived is the file, short of whatever a checksum was for.
     kept: std::sync::atomic::AtomicBool,
+    /// Transient failures retried (probe and connections), reported in snapshots.
+    retries: std::sync::atomic::AtomicU64,
+    /// Connections that gave up for good, reported in snapshots.
+    failed_connections: std::sync::atomic::AtomicU64,
 }
 
 impl Shared {
@@ -1791,6 +1853,8 @@ impl Shared {
 
     fn snapshot(&self) -> Snapshot {
         let mut s = self.view.lock().unwrap().clone();
+        s.retries = self.retries.load(Ordering::Relaxed);
+        s.failed_connections = self.failed_connections.load(Ordering::Relaxed);
         s.server = self.seen.get().and_then(|seen| seen.get());
         if let Some(p) = self.planner.lock().unwrap().as_ref() {
             s.downloaded = p.downloaded() + self.held.load(Ordering::Relaxed);
@@ -3667,6 +3731,7 @@ async fn segmented(
     mut saved: ResumeState,
     first: Option<Body>,
 ) -> Result<(), Error> {
+    ctx.shared.view.lock().unwrap().requested_connections = ctx.opts.connections();
     let path = state_path(&saved.dest);
     let dest = saved.dest.clone();
     let mut synced = Synced {
@@ -4960,6 +5025,7 @@ where
             Ok(got) => return Ok((got, asked.elapsed())),
             Err(e) if e.transient() && failures < opts.max_retries => {
                 failures += 1;
+                shared.retries.fetch_add(1, Ordering::Relaxed);
                 shared.event(format!("Connection 1: {e}; retrying"));
                 shared.conn(0, |c| c.status = ConnStatus::Retrying(e.clone()));
                 if let Some(delay) = retry_wait(opts, failures, &e) {
@@ -5015,10 +5081,25 @@ async fn supervise(ctx: Arc<Ctx>, first: Option<Body>) -> Result<(), Error> {
     } else {
         1
     };
-    while next_id < if held { scouts.min(max) } else { max } {
+    // Adaptive mode (V2): start with a small pool, then add connections in growing batches only
+    // while data moves and nothing is retrying. Fixed keeps opening every allowed connection at
+    // once (the historical behaviour).
+    let adaptive = ctx.opts.connection_mode == ConnectionMode::Adaptive;
+    let initial = if adaptive {
+        max.min(ADAPTIVE_INITIAL).max(1)
+    } else {
+        max
+    };
+    let start = if held { scouts.min(max) } else { initial };
+    while next_id < start {
         set.spawn(worker(ctx.clone(), next_id, None));
         next_id += 1;
     }
+    let mut ramp = adaptive && !held && next_id < max;
+    let mut ticker = tokio::time::interval(ADAPTIVE_TICK);
+    ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    let mut last_progress = ctx.shared.received.load(Ordering::Relaxed);
+    let mut last_retries = ctx.shared.retries.load(Ordering::Relaxed);
     let mut last_err = None;
     loop {
         let joined = tokio::select! {
@@ -5033,9 +5114,37 @@ async fn supervise(ctx: Arc<Ctx>, first: Option<Body>) -> Result<(), Error> {
                         "{host} takes ranges on the browser-like connection: {max} connections"
                     ));
                 }
-                while next_id < max {
+                let target = if adaptive {
+                    next_id.max(max.min(ADAPTIVE_INITIAL + 1)).min(max)
+                } else {
+                    max
+                };
+                while next_id < target {
                     set.spawn(worker(ctx.clone(), next_id, None));
                     next_id += 1;
+                }
+                last_progress = ctx.shared.received.load(Ordering::Relaxed);
+                last_retries = ctx.shared.retries.load(Ordering::Relaxed);
+                ramp = adaptive && next_id < max;
+                continue;
+            }
+            _ = ticker.tick(), if ramp => {
+                let bytes = ctx.shared.received.load(Ordering::Relaxed);
+                let retries = ctx.shared.retries.load(Ordering::Relaxed);
+                let healthy = bytes > last_progress && retries == last_retries;
+                last_progress = bytes;
+                last_retries = retries;
+                if healthy && next_id < max {
+                    // Double the pool at most up to the limit; a slow or failing server keeps
+                    // the connections it has instead of opening more.
+                    let target = next_id.saturating_mul(2).max(next_id + 1).min(max);
+                    while next_id < target {
+                        set.spawn(worker(ctx.clone(), next_id, None));
+                        next_id += 1;
+                    }
+                }
+                if next_id >= max {
+                    ramp = false;
                 }
                 continue;
             }
@@ -5221,6 +5330,9 @@ async fn worker(ctx: Arc<Ctx>, id: WorkerId, mut first: Option<Body>) -> Result<
                         e => e,
                     };
                     ctx.shared
+                        .failed_connections
+                        .fetch_add(1, Ordering::Relaxed);
+                    ctx.shared
                         .conn(id, |c| c.status = ConnStatus::Failed(e.clone()));
                     return if others { Ok(()) } else { Err(e) };
                 }
@@ -5234,9 +5346,13 @@ async fn worker(ctx: Arc<Ctx>, id: WorkerId, mut first: Option<Body>) -> Result<
                 if failures > ctx.opts.max_retries {
                     let others = ctx.shared.with_planner(|p| p.active_workers()) > 0;
                     ctx.shared
+                        .failed_connections
+                        .fetch_add(1, Ordering::Relaxed);
+                    ctx.shared
                         .conn(id, |c| c.status = ConnStatus::Failed(e.clone()));
                     return if others { Ok(()) } else { Err(e) };
                 }
+                ctx.shared.retries.fetch_add(1, Ordering::Relaxed);
                 ctx.shared
                     .event(format!("Connection {}: {e}; retrying", id + 1));
                 ctx.shared

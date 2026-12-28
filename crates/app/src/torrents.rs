@@ -1953,6 +1953,9 @@ impl Run {
             finishing: None,
             kept: None,
             checksum_warning: None,
+            requested_connections: 0,
+            retries: 0,
+            failed_connections: 0,
         };
         if *self.stopped.lock().unwrap() {
             s.state = State::Cancelled;

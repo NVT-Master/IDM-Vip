@@ -49,6 +49,10 @@ enum Cmd {
         #[arg(short, long,
               value_parser = clap::value_parser!(u32).range(1..=MAX_CONNECTIONS_UNLOCKED as i64))]
         connections: Option<u32>,
+        /// Start with 4 connections and add more while data flows (adaptive mode) instead of
+        /// opening every allowed connection at once.
+        #[arg(long)]
+        adaptive: bool,
         /// Extra request header, e.g. "Referer: https://example.com/" (repeatable). The app's
         /// site rules for the address (#1778) add theirs to those not given here.
         #[arg(short = 'H', long = "header")]
@@ -478,6 +482,10 @@ enum Cmd {
         #[arg(short, long,
               value_parser = clap::value_parser!(u32).range(1..=MAX_CONNECTIONS_UNLOCKED as i64))]
         connections: Option<u32>,
+        /// Start with 4 connections and add more while data flows (adaptive mode) instead of
+        /// opening every allowed connection at once.
+        #[arg(long)]
+        adaptive: bool,
         /// Extra request header, e.g. "Cookie: id=1" (repeatable). The app's site rules for the
         /// address (#1778) add theirs to those not given here.
         #[arg(short = 'H', long = "header")]
@@ -1313,6 +1321,7 @@ async fn run(cmd: Cmd, json: bool, accounts: Option<&dyn Accounts>) -> anyhow::R
             url,
             output,
             connections,
+            adaptive,
             headers,
             referer,
             user_agent,
@@ -1332,6 +1341,10 @@ async fn run(cmd: Cmd, json: bool, accounts: Option<&dyn Accounts>) -> anyhow::R
                 ..opts(Options::default().max_connections)
             };
             let opts = with_site_rules(&conn().sites, &url, connections, &mut headers, opts);
+            let mut opts = opts;
+            if adaptive {
+                opts.connection_mode = mdm_engine::ConnectionMode::Adaptive;
+            }
             let opts = through_account(accounts, &url, direct, opts, json).await?;
             let req = Request { url, headers, dest };
             watch(Download::start(req, opts), json).await
@@ -2039,6 +2052,7 @@ async fn run(cmd: Cmd, json: bool, accounts: Option<&dyn Accounts>) -> anyhow::R
         Cmd::Resume {
             state,
             connections,
+            adaptive,
             headers,
             referer,
             user_agent,
@@ -2055,15 +2069,24 @@ async fn run(cmd: Cmd, json: bool, accounts: Option<&dyn Accounts>) -> anyhow::R
             // Through the account its address goes through (#44): the link a service gave
             // expires, and the service gives a new one. The site rules for its address too
             // (#1778).
+            let mode = if adaptive {
+                mdm_engine::ConnectionMode::Adaptive
+            } else {
+                mdm_engine::ConnectionMode::Fixed
+            };
             let opts = match mdm_engine::state::ResumeState::load(&state) {
                 Ok(saved) => {
                     let sites = conn().sites;
-                    let opts =
+                    let mut opts =
                         with_site_rules(&sites, &saved.url, connections, &mut headers, base_opts);
+                    opts.connection_mode = mode;
                     through_account(accounts, &saved.url, direct, opts, json).await?
                 }
                 // Download::resume says what is wrong with it.
-                Err(_) => base_opts,
+                Err(_) => Options {
+                    connection_mode: mode,
+                    ..base_opts
+                },
             };
             let dl = Download::resume(state, headers, opts)?;
             watch(dl, json).await
@@ -2557,6 +2580,10 @@ async fn watch(dl: Download, json: bool) -> anyhow::Result<()> {
                 "size": s.size,
                 "speed": speed as u64,
                 "connections": active,
+                "active_connections": s.active_connections(),
+                "requested_connections": s.requested_connections,
+                "retries": s.retries,
+                "failed_connections": s.failed_connections,
                 "segments": s.segments.len(),
             }));
         } else {
@@ -2582,7 +2609,11 @@ async fn watch(dl: Download, json: bool) -> anyhow::Result<()> {
     if !json {
         println!();
     }
-    let file = dl.snapshot().file;
+    let last = dl.snapshot();
+    let file = last.file;
+    let requested_connections = last.requested_connections;
+    let retries = last.retries;
+    let failed_connections = last.failed_connections;
     match dl.wait().await {
         Ok(out) => {
             let secs = started.elapsed().as_secs_f64();
@@ -2594,8 +2625,15 @@ async fn watch(dl: Download, json: bool) -> anyhow::Result<()> {
                 )
             });
             if json {
-                let mut done =
-                    json!({ "event": "done", "path": out.path, "size": out.size, "seconds": secs });
+                let mut done = json!({
+                    "event": "done",
+                    "path": out.path,
+                    "size": out.size,
+                    "seconds": secs,
+                    "requested_connections": requested_connections,
+                    "retries": retries,
+                    "failed_connections": failed_connections,
+                });
                 if let Some(w) = &warning {
                     done["warning"] = json!(w);
                 }

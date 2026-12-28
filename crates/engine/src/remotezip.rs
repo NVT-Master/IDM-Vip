@@ -895,6 +895,9 @@ impl Fetch {
             finishing: None,
             kept: None,
             checksum_warning: None,
+            requested_connections: opts.connections(),
+            retries: 0,
+            failed_connections: 0,
         }));
         let cancel = CancellationToken::new();
         let limiter = Arc::new(Limiter::new(opts.speed_limit));

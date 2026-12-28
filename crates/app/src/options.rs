@@ -4603,6 +4603,14 @@ impl OptionsDialog {
         {
             self.restore_vip_defaults();
         }
+        winui::checkbox_light(
+            ui,
+            o + vec2(21.0, 166.0),
+            &mut self.s.adaptive_connections,
+            // i18n: Options: checkbox that starts downloads with 4 connections and adds more while data flows
+            crate::i18n::t("Adaptive connections (start with 4, add more while data flows)"),
+            true,
+        );
         winui::paragraph(
             &p,
             o.x + 21.0,

@@ -1309,6 +1309,9 @@ mod tests {
             finishing: None,
             kept: None,
             checksum_warning: None,
+            requested_connections: 0,
+            retries: 0,
+            failed_connections: 0,
         };
         snap.kept = Some(Arc::new(state));
         item.snap = Some(snap);

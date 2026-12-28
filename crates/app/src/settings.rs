@@ -227,6 +227,10 @@ pub struct Settings {
     /// number and of the exceptions from `MAX_CONNECTIONS` to `MAX_CONNECTIONS_UNLOCKED`.
     #[serde(default = "legacy_many_connections")]
     pub many_connections: bool,
+    /// IDM VIP: open connections adaptively (a small pool first, growing while data flows)
+    /// instead of all at once. Fresh VIP settings enable it; legacy saved settings keep false.
+    #[serde(default = "legacy_adaptive_connections")]
+    pub adaptive_connections: bool,
     /// Show the "Download complete" dialog (Options → Downloads).
     pub show_complete: bool,
     /// Download complete snoozed until then (unix seconds; its window's Snooze menu, #741):
@@ -706,6 +710,9 @@ fn legacy_max_connections() -> u32 {
 fn legacy_many_connections() -> bool {
     false
 }
+fn legacy_adaptive_connections() -> bool {
+    false
+}
 fn legacy_conn_exceptions() -> Vec<(String, u32)> {
     Vec::new()
 }
@@ -719,6 +726,7 @@ fn legacy_site_rules() -> Vec<mdm_ipc::siterules::SiteRule> {
 pub fn vip_defaults(s: &mut Settings) {
     s.max_connections = 128;
     s.many_connections = true;
+    s.adaptive_connections = true;
     seed_sourceforge_rules(s);
 }
 
@@ -762,6 +770,7 @@ impl Default for Settings {
             global_only_active: false,
             max_connections: 8,
             many_connections: false,
+            adaptive_connections: false,
             show_complete: true,
             complete_snoozed_until: None,
             hold_popups: true,
@@ -2648,12 +2657,25 @@ mod tests {
         let s = Settings::default();
         assert_eq!(s.max_connections, 128);
         assert!(s.many_connections);
+        assert!(
+            s.adaptive_connections,
+            "fresh VIP settings use adaptive mode"
+        );
         assert!(s.site_rules.iter().any(|r| r.site == "sourceforge.net"));
         assert!(s.site_rules.iter().any(|r| r.site == "*.sourceforge.net"));
         assert_eq!(
             s.connections_for(&url::Url::parse("https://sourceforge.net/x").unwrap()),
             128
         );
+    }
+
+    /// IDM VIP: a saved list from before adaptive mode keeps fixed connections (false).
+    #[test]
+    fn legacy_saved_settings_keep_fixed_connections() {
+        use super::Settings;
+        let s: Settings = serde_json::from_str(r#"{"max_connections":8,"site_rules":[]}"#).unwrap();
+        assert!(!s.adaptive_connections);
+        assert_eq!(s.max_connections, 8);
     }
 
     /// IDM VIP: the bare site and its download mirrors both get the full 128 connections.

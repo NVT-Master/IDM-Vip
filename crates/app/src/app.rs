@@ -4937,6 +4937,11 @@ impl App {
         let given = context.user_agent.as_deref().or(own);
         let mut opts = Options {
             max_connections: self.settings.connections_for(url),
+            connection_mode: if self.settings.adaptive_connections {
+                mdm_engine::ConnectionMode::Adaptive
+            } else {
+                mdm_engine::ConnectionMode::Fixed
+            },
             // A site rule's proxy, else Options' (#1960); the download's own comes after
             // (`apply_own`). The network adapter holds it either way.
             proxy: self.settings.download_proxy(url, context),
@@ -14392,6 +14397,11 @@ impl App {
         let _ = writeln!(out, "[Settings - safe summary]");
         let _ = writeln!(out, "max_connections: {}", self.settings.max_connections);
         let _ = writeln!(out, "many_connections: {}", self.settings.many_connections);
+        let _ = writeln!(
+            out,
+            "adaptive_connections: {}",
+            self.settings.adaptive_connections
+        );
         let _ = writeln!(out, "speed_limit_on: {}", self.settings.speed_limit_on);
         let _ = writeln!(out, "global_limit_on: {}", self.settings.global_limit_on);
         let _ = writeln!(out, "update_check: {}", self.settings.update_check);

@@ -53,6 +53,57 @@ async fn a_download_reports_progress_then_done() {
     assert_eq!(last["event"], "done");
     assert_eq!(last["size"], 3 << 20);
     assert!(last["path"].as_str().unwrap().ends_with("json.bin"));
+    assert!(progress.iter().all(|e| e["requested_connections"] == 8));
+    assert!(progress.iter().all(|e| e["active_connections"].is_u64()));
+    assert!(progress.iter().all(|e| e["retries"].is_u64()));
+    assert!(progress.iter().all(|e| e["failed_connections"].is_u64()));
+    assert_eq!(last["requested_connections"], 8);
+    assert!(last["retries"].is_u64());
+    assert!(last["failed_connections"].is_u64());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn adaptive_download_works_and_reports_requested_connections() {
+    let s = LabServer::start(Config {
+        faults: Faults::parse("rate=2M&latency_ms=50").unwrap(),
+        ..Config::default()
+    })
+    .await
+    .unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let dest = dir.path().join("adaptive.bin");
+    let data = tempfile::tempdir().unwrap();
+    let out = tokio::task::spawn_blocking(move || {
+        Command::new(APP)
+            .arg(mdm_cli::FLAG)
+            .args([
+                "--json",
+                "get",
+                &s.url("/gen/4M?seed=9"),
+                "--connections",
+                "16",
+                "--adaptive",
+                "-o",
+            ])
+            .arg(&dest)
+            .env("MDM_DATA_DIR", data.path())
+            .output()
+            .unwrap()
+    })
+    .await
+    .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let events = lines(&out.stdout);
+    let (last, progress) = events.split_last().unwrap();
+    assert_eq!(last["event"], "done");
+    assert_eq!(last["size"], 4 << 20);
+    assert_eq!(last["requested_connections"], 16);
+    assert!(progress.iter().all(|e| e["requested_connections"] == 16));
+    assert!(progress.iter().all(|e| e["active_connections"].is_u64()));
 }
 
 #[test]

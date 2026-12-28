@@ -26,3 +26,6 @@ node_modules/
 /k/
 # A signature of the ffmpeg list made by hand (tools/release/ffmpeg_list.py sign): a release file.
 /tools/release/ffmpeg-builds.txt.sig
+
+# IDM-Vip V2 benchmark raw run artifacts (large)
+reports/idm-vip-v2/raw/runs/

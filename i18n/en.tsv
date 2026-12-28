@@ -449,6 +449,9 @@
 #. text in phonebrowser.rs
 #. the phone's browser: the shield before the block lists are there
 	Ad blocking starts soon	Ad blocking starts soon
+#. text in the Options window
+#. Options: checkbox that starts downloads with 4 connections and adds more while data flows
+	Adaptive connections (start with 4, add more while data flows)	Adaptive connections (start with 4, add more while data flows)
 #. text in batchphone.rs; text in phoneoptions.rs; text in remote.rs
 #. the phone's Batch download: its button while the pattern makes no file
 #. verb: a form's button that adds what it was filled with

@@ -270,7 +270,7 @@ impl App {
             let connections = match (&i.torrent, &i.snap) {
                 _ if i.live.is_none() => 0,
                 (Some(t), _) => t.peers as u32,
-                (None, Some(s)) => s.connections.len() as u32,
+                (None, Some(s)) => s.active_connections() as u32,
                 _ => 0,
             };
             let torrent = i.torrent.as_ref().map(|t| {

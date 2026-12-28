@@ -69,7 +69,8 @@ Tick **Don't show this dialog again** to stop seeing it. It can be turned back o
 
 MDM splits a file into parts and downloads them over several connections at once:
 
-- It uses **8 connections** by default. You can set 1 to 32 in **Options → Connection → Default max. conn. number**, or up to 128 after ticking **Allow more than 32 connections** there. More connections help only when the server sends each one at a limited speed and allows that many from one address; most servers allow far fewer.
+- Stock MDM and saved lists use **8 connections** by default (a fresh IDM VIP list uses **128**). You can set 1 to 32 in **Options → Connection → Default max. conn. number**, or up to 256 after ticking **Allow more than 32 connections** there. More connections help only when the server sends each one at a limited speed and allows that many from one address; most servers allow far fewer.
+- **Adaptive connections**: a fresh IDM VIP settings list starts a download with at most 4 connections and adds more (doubling up to the allowed number) only while data is arriving and no connection is retrying. When the server stalls or a connection fails, the pool holds its current size. Turn it on or off in **Options -> VIP**, or pass `--adaptive` to `get`/`resume` on the command line. Saved lists from older versions stay in fixed mode until enabled.
 - When a connection finishes its part, it takes over half of the largest part still left, so no connection sits idle while another one is still working.
 - A connection that is far slower than the others is dropped and opened again.
 - Some servers allow only a few connections. MDM notices this and stops asking that server for more. What it has learned shows in **Options → Connection** under **Exceptions**, marked **(auto)**.

@@ -633,14 +633,18 @@ impl RemoteTorrent {
         };
         // A file whose link the service prepares (AllDebrid's delayed links).
         let at_service = cur.as_ref().and_then(|c| c.at_service.clone());
-        let (connections, server, running) = match cur {
-            Some(c) => (
-                c.connections,
-                c.server,
-                c.events.into_iter().map(|e| (e.at, e.text)).collect(),
-            ),
-            None => (Vec::new(), None, Vec::new()),
-        };
+        let (connections, server, running, requested_connections, retries, failed_connections) =
+            match cur {
+                Some(c) => (
+                    c.connections,
+                    c.server,
+                    c.events.into_iter().map(|e| (e.at, e.text)).collect(),
+                    c.requested_connections,
+                    c.retries,
+                    c.failed_connections,
+                ),
+                None => (Vec::new(), None, Vec::new(), 0, 0, 0),
+            };
         let events = sh
             .events
             .iter()
@@ -685,6 +689,9 @@ impl RemoteTorrent {
             finishing: None,
             kept: None,
             checksum_warning: None,
+            requested_connections,
+            retries,
+            failed_connections,
         }
     }
 }
