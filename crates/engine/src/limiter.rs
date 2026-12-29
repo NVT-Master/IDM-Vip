@@ -219,7 +219,7 @@ mod tests {
         use std::task::{Context, Poll, Waker};
         for new_rate in [None, Some(1024 * 1024)] {
             let limiter = Limiter::new(Some(1024));
-            let mut pending = Box::pin(limiter.acquire(64 * 1024));
+            let mut pending = std::pin::pin!(limiter.acquire(64 * 1024));
             let mut cx = Context::from_waker(Waker::noop());
             assert!(pending.as_mut().poll(&mut cx).is_pending());
             limiter.set(new_rate);
@@ -278,7 +278,7 @@ mod tests {
         use std::future::Future;
         use std::task::{Context, Waker};
         let l = Limiter::new(Some(1024));
-        let mut owed = Box::pin(l.acquire(64 * 1024));
+        let mut owed = std::pin::pin!(l.acquire(64 * 1024));
         let mut cx = Context::from_waker(Waker::noop());
         assert!(owed.as_mut().poll(&mut cx).is_pending());
         l.set(None);

@@ -128,6 +128,7 @@ RULES = [
 # supply-chain scan with its own workflow on every pull request).
 INERT = [
     "**/*.md",
+    "reports/**",
     "website/**",
     "tools/website/**",
     "tools/contributors.py",
@@ -145,6 +146,7 @@ INERT = [
     "docker/**",
     "funding.json",
     "LICENSE",
+    "tools/audit/**",
     "tools/bench/**",
     "tools/dev/**",
     "tools/ffmpeg/**",

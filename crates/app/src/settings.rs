@@ -2881,8 +2881,8 @@ mod tests {
         let url = |u: &str| url::Url::parse(u).unwrap();
         assert_eq!(s.connections_for(&url("ftp://ftp.slow.org/a")), 1);
         assert_eq!(s.connections_for(&url("https://fast.org/a")), 128);
-        // Beyond 32 only once allowed (issue #12), and never beyond 128. A fresh list has the
-        // switch on now, so turn it off to keep checking the locked ceiling too.
+        // Beyond 32 only once allowed (issue #12), up to the unlocked ceiling of 256. A fresh
+        // list has the switch on now, so turn it off to keep checking the locked ceiling too.
         s.many_connections = false;
         s.max_connections = 100;
         s.conn_exceptions.push(("big.org".into(), 500));
@@ -2890,7 +2890,7 @@ mod tests {
         assert_eq!(s.connections_for(&url("https://big.org/a")), 32);
         s.many_connections = true;
         assert_eq!(s.connections_for(&url("https://fast.org/a")), 100);
-        assert_eq!(s.connections_for(&url("https://big.org/a")), 128);
+        assert_eq!(s.connections_for(&url("https://big.org/a")), 256);
         // An older settings file has no switch: locked.
         let old: Settings = serde_json::from_str(r#"{"max_connections": 64}"#).unwrap();
         assert!(!old.many_connections);

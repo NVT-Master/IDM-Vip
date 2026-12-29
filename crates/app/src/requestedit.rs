@@ -184,7 +184,7 @@ impl RequestEdit {
                 Ok(n) if (1..=limit).contains(&n) => Some(n),
                 _ => {
                     return Err(crate::i18n::fmt(
-                        // i18n: Site rule / a download's Connection settings: the number of connections typed is out of range; {max} is 32 (or 128)
+                        // i18n: Site rule / a download's Connection settings: the number of connections typed is out of range; {max} is 32 (or 256)
                         crate::i18n::t("The number of connections must be from 1 to {max}"),
                         &[("max", &crate::i18n::integer(u64::from(limit)))],
                     ));

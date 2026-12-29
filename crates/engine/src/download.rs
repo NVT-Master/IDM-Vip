@@ -1483,19 +1483,24 @@ impl Download {
     /// `start`, connection 1 reading `kept` (a look's open answer, `probe_kept`) instead of
     /// asking again, when it is the same address's and recent (`KEEP_ANSWER_FOR`).
     pub fn start_with(req: Request, opts: Options, kept: Option<KeptAnswer>) -> Download {
-        Download::spawn(req.url.clone(), move |shared, cancel| {
-            let sh = shared.clone();
-            let body = async move {
-                after_clearing(req.dest.folder(), &cancel).await?;
-                after_settling(&req.dest, &cancel).await?;
-                if crate::ftp::is_ftp(&req.url) {
-                    run_fresh_ftp(req, opts, sh, cancel).await
-                } else {
-                    run_fresh(req, opts, sh, cancel, kept).await
-                }
-            };
-            run(body, shared)
-        })
+        let requested_connections = opts.connections();
+        Download::spawn(
+            req.url.clone(),
+            requested_connections,
+            move |shared, cancel| {
+                let sh = shared.clone();
+                let body = async move {
+                    after_clearing(req.dest.folder(), &cancel).await?;
+                    after_settling(&req.dest, &cancel).await?;
+                    if crate::ftp::is_ftp(&req.url) {
+                        run_fresh_ftp(req, opts, sh, cancel).await
+                    } else {
+                        run_fresh(req, opts, sh, cancel, kept).await
+                    }
+                };
+                run(body, shared)
+            },
+        )
     }
 
     /// Continue a paused, cancelled or crashed download from its state file
@@ -1516,9 +1521,11 @@ impl Download {
         // The bytes on disk from the first snapshot, not only once the run has read the state
         // again: a watcher's speed (the command line's) doesn't count them as new (#1872).
         let on_disk = saved.downloaded();
+        let requested_connections = opts.connections();
         Ok(Download::spawn_showing(
             saved.url.clone(),
             on_disk,
+            requested_connections,
             move |shared, cancel| {
                 run(
                     run_resume(saved, state_file, headers, opts, shared.clone(), cancel),
@@ -1544,41 +1551,47 @@ impl Download {
         kept: Option<KeptAnswer>,
         shown: u64,
     ) -> Download {
-        Download::spawn_showing(req.url.clone(), shown, move |shared, cancel| {
-            let sh = shared.clone();
-            let body = async move {
-                after_clearing(req.dest.folder(), &cancel).await?;
-                after_settling(&req.dest, &cancel).await?;
-                let look = {
-                    let state_file = state_file.clone();
-                    tokio::task::spawn_blocking(move || Found::look(&state_file))
-                };
-                let found = tokio::select! {
-                    _ = cancel.cancelled() => return Err(Error::Cancelled),
-                    found = look => found.unwrap_or_else(|e| {
-                        Found::State(Err(format!("{}: {e}", state_file.display())))
-                    }),
-                };
-                match found {
-                    Found::State(Ok(saved)) => {
-                        run_resume(*saved, state_file, req.headers, opts, sh, cancel).await
-                    }
-                    Found::State(Err(e)) => Err(Error::BadState(e)),
-                    Found::Unavailable(dir) => Err(Error::DestinationUnavailable(dir)),
-                    Found::Nothing { folder } => {
-                        if folder {
-                            sh.view.lock().unwrap().downloaded = 0;
+        let requested_connections = opts.connections();
+        Download::spawn_showing(
+            req.url.clone(),
+            shown,
+            requested_connections,
+            move |shared, cancel| {
+                let sh = shared.clone();
+                let body = async move {
+                    after_clearing(req.dest.folder(), &cancel).await?;
+                    after_settling(&req.dest, &cancel).await?;
+                    let look = {
+                        let state_file = state_file.clone();
+                        tokio::task::spawn_blocking(move || Found::look(&state_file))
+                    };
+                    let found = tokio::select! {
+                        _ = cancel.cancelled() => return Err(Error::Cancelled),
+                        found = look => found.unwrap_or_else(|e| {
+                            Found::State(Err(format!("{}: {e}", state_file.display())))
+                        }),
+                    };
+                    match found {
+                        Found::State(Ok(saved)) => {
+                            run_resume(*saved, state_file, req.headers, opts, sh, cancel).await
                         }
-                        if crate::ftp::is_ftp(&req.url) {
-                            run_fresh_ftp(req, opts, sh, cancel).await
-                        } else {
-                            run_fresh(req, opts, sh, cancel, kept).await
+                        Found::State(Err(e)) => Err(Error::BadState(e)),
+                        Found::Unavailable(dir) => Err(Error::DestinationUnavailable(dir)),
+                        Found::Nothing { folder } => {
+                            if folder {
+                                sh.view.lock().unwrap().downloaded = 0;
+                            }
+                            if crate::ftp::is_ftp(&req.url) {
+                                run_fresh_ftp(req, opts, sh, cancel).await
+                            } else {
+                                run_fresh(req, opts, sh, cancel, kept).await
+                            }
                         }
                     }
-                }
-            };
-            run(body, shared)
-        })
+                };
+                run(body, shared)
+            },
+        )
     }
 
     /// [`Download::start_with`] under a name still to be numbered (`req.dest`, a
@@ -1598,42 +1611,54 @@ impl Download {
         opts: Options,
         kept: Option<KeptAnswer>,
     ) -> Download {
-        Download::spawn(req.url.clone(), move |shared, cancel| {
-            let sh = shared.clone();
-            let body = async move {
-                after_clearing(req.dest.folder(), &cancel).await?;
-                after_settling(&req.dest, &cancel).await?;
-                let look = {
-                    let state_file = state_file.clone();
-                    tokio::task::spawn_blocking(move || Found::look(&state_file))
-                };
-                let found = tokio::select! {
-                    _ = cancel.cancelled() => return Err(Error::Cancelled),
-                    found = look => found.ok(),
-                };
-                match found {
-                    Some(Found::State(Ok(saved))) if saved.url == req.url => {
-                        sh.event("Continuing the download this name was left by");
-                        run_resume(*saved, state_file, req.headers, opts, sh, cancel).await
+        let requested_connections = opts.connections();
+        Download::spawn(
+            req.url.clone(),
+            requested_connections,
+            move |shared, cancel| {
+                let sh = shared.clone();
+                let body = async move {
+                    after_clearing(req.dest.folder(), &cancel).await?;
+                    after_settling(&req.dest, &cancel).await?;
+                    let look = {
+                        let state_file = state_file.clone();
+                        tokio::task::spawn_blocking(move || Found::look(&state_file))
+                    };
+                    let found = tokio::select! {
+                        _ = cancel.cancelled() => return Err(Error::Cancelled),
+                        found = look => found.ok(),
+                    };
+                    match found {
+                        Some(Found::State(Ok(saved))) if saved.url == req.url => {
+                            sh.event("Continuing the download this name was left by");
+                            run_resume(*saved, state_file, req.headers, opts, sh, cancel).await
+                        }
+                        _ if crate::ftp::is_ftp(&req.url) => {
+                            run_fresh_ftp(req, opts, sh, cancel).await
+                        }
+                        _ => run_fresh(req, opts, sh, cancel, kept).await,
                     }
-                    _ if crate::ftp::is_ftp(&req.url) => run_fresh_ftp(req, opts, sh, cancel).await,
-                    _ => run_fresh(req, opts, sh, cancel, kept).await,
-                }
-            };
-            run(body, shared)
-        })
+                };
+                run(body, shared)
+            },
+        )
     }
 
-    fn spawn<F, Fut>(url: Url, f: F) -> Download
+    fn spawn<F, Fut>(url: Url, requested_connections: u32, f: F) -> Download
     where
         F: FnOnce(Arc<Shared>, CancellationToken) -> Fut,
         Fut: Future<Output = Result<Outcome, Error>> + Send + 'static,
     {
-        Download::spawn_showing(url, 0, f)
+        Download::spawn_showing(url, 0, requested_connections, f)
     }
 
     /// [`Download::spawn`], its snapshot showing `downloaded` bytes until the run says.
-    fn spawn_showing<F, Fut>(url: Url, downloaded: u64, f: F) -> Download
+    fn spawn_showing<F, Fut>(
+        url: Url,
+        downloaded: u64,
+        requested_connections: u32,
+        f: F,
+    ) -> Download
     where
         F: FnOnce(Arc<Shared>, CancellationToken) -> Fut,
         Fut: Future<Output = Result<Outcome, Error>> + Send + 'static,
@@ -1657,7 +1682,7 @@ impl Download {
                 finishing: None,
                 kept: None,
                 checksum_warning: None,
-                requested_connections: 0,
+                requested_connections,
                 retries: 0,
                 failed_connections: 0,
             }),
@@ -2723,6 +2748,7 @@ async fn run_fresh(
         .filter(|c| *c >= 1)
     {
         opts.max_connections = opts.max_connections.min(cap);
+        shared.view.lock().unwrap().requested_connections = opts.connections();
     }
     let preempt_after = (ttfb * PREEMPT_TTFB).max(PREEMPT_MIN);
     let size = match head.status {
@@ -3549,6 +3575,7 @@ async fn verify_part(
 /// Flush and rename the part file to its final name. With `replace` (`Options::replace_existing`)
 /// a file at `dest` is replaced now, as the download completes. With `keep`
 /// (`Options::keep_state`), its last resume state is handed back ([`Snapshot::kept`]).
+#[allow(clippy::too_many_arguments)] // Pre-existing private helper; grouping args would require broader refactor/risk.
 fn finish(
     shared: &Shared,
     file: Arc<File>,
@@ -3675,19 +3702,19 @@ fn finish_part(part: &Path, to: &Path) -> io::Result<()> {
             }
             let _ = std::fs::remove_file(part);
             #[cfg(unix)]
-            if let Some(dir) = to.parent() {
-                if let Ok(d) = std::fs::File::open(dir) {
-                    let _ = d.sync_all();
-                }
+            if let Some(dir) = to.parent()
+                && let Ok(d) = std::fs::File::open(dir)
+            {
+                let _ = d.sync_all();
             }
             Ok(())
         }
         Ok(()) => {
             #[cfg(unix)]
-            if let Some(dir) = to.parent() {
-                if let Ok(d) = std::fs::File::open(dir) {
-                    let _ = d.sync_all();
-                }
+            if let Some(dir) = to.parent()
+                && let Ok(d) = std::fs::File::open(dir)
+            {
+                let _ = d.sync_all();
             }
             Ok(())
         }
@@ -5086,7 +5113,7 @@ async fn supervise(ctx: Arc<Ctx>, first: Option<Body>) -> Result<(), Error> {
     // once (the historical behaviour).
     let adaptive = ctx.opts.connection_mode == ConnectionMode::Adaptive;
     let initial = if adaptive {
-        max.min(ADAPTIVE_INITIAL).max(1)
+        max.clamp(1, ADAPTIVE_INITIAL)
     } else {
         max
     };
@@ -7143,10 +7170,10 @@ pub(crate) fn parse_content_range(h: &HeaderMap) -> Result<(u64, u64, Option<u64
     if a > b {
         return Err(bad());
     }
-    if let Some(t) = total {
-        if b >= t || t == 0 {
-            return Err(bad());
-        }
+    if let Some(t) = total
+        && (b >= t || t == 0)
+    {
+        return Err(bad());
     }
     Ok((a, b, total))
 }

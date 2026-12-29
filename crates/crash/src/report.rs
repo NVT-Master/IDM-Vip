@@ -775,17 +775,16 @@ fn redact_line(line: &str) -> String {
     ];
     if sensitive_markers.iter().any(|m| lower.contains(m)) {
         // Keep the key/label where possible, redact the value.
-        if let Some((k, _)) = line.split_once(':') {
-            if lower.starts_with("authorization:")
+        if let Some((k, _)) = line.split_once(':')
+            && (lower.starts_with("authorization:")
                 || lower.starts_with("proxy-authorization:")
                 || lower.starts_with("cookie:")
                 || lower.starts_with("set-cookie:")
                 || lower.starts_with("x-api-key:")
                 || lower.starts_with("api-key:")
-                || lower.starts_with("apikey:")
-            {
-                return format!("{k}: [REDACTED]");
-            }
+                || lower.starts_with("apikey:"))
+        {
+            return format!("{k}: [REDACTED]");
         }
         return redact_kv_secrets(line);
     }
@@ -920,9 +919,7 @@ fn redact_url_credentials(input: &str) -> String {
         let rest = &input[i..];
         let scheme_len = if rest.starts_with("https://") {
             8
-        } else if rest.starts_with("http://") {
-            7
-        } else if rest.starts_with("ftps://") {
+        } else if rest.starts_with("http://") || rest.starts_with("ftps://") {
             7
         } else if rest.starts_with("ftp://") {
             6

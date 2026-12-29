@@ -72,9 +72,8 @@ async fn fixed_mode_uses_256_connections() {
     let dl = Download::start(req, opts);
     let mut seen_active = 0usize;
     let mut requested = 0u32;
-    let mut final_snap = None;
     let mut ticker = tokio::time::interval(Duration::from_millis(5));
-    loop {
+    let final_snap = loop {
         ticker.tick().await;
         let snap = dl.snapshot();
         requested = requested.max(snap.requested_connections);
@@ -86,13 +85,10 @@ async fn fixed_mode_uses_256_connections() {
             snap.state,
             State::Probing | State::Downloading | State::Completing
         );
-        let done = !running;
-        final_snap = Some(snap);
-        if done {
-            break;
+        if !running {
+            break snap;
         }
-    }
-    let final_snap = final_snap.expect("snapshot captured");
+    };
     let out = tokio::time::timeout(Duration::from_secs(30), dl.wait())
         .await
         .expect("download finishes")
@@ -139,9 +135,8 @@ async fn adaptive_mode_starts_small_and_ramps_up() {
     let mut seen_active = 0usize;
     let mut early_active = 0usize;
     let mut requested = 0u32;
-    let mut final_snap = None;
     let mut ticker = tokio::time::interval(Duration::from_millis(10));
-    loop {
+    let final_snap = loop {
         ticker.tick().await;
         let snap = dl.snapshot();
         requested = requested.max(snap.requested_connections);
@@ -156,12 +151,10 @@ async fn adaptive_mode_starts_small_and_ramps_up() {
             snap.state,
             State::Probing | State::Downloading | State::Completing
         );
-        final_snap = Some(snap);
         if !running {
-            break;
+            break snap;
         }
-    }
-    let final_snap = final_snap.unwrap();
+    };
     let out = tokio::time::timeout(Duration::from_secs(30), dl.wait())
         .await
         .expect("download finishes")
@@ -195,21 +188,18 @@ async fn retry_metrics_count_transient_failures() {
         dest: Destination::Dir(dir.path().to_owned()),
     };
     let dl = Download::start(req, fast_opts(4, ConnectionMode::Fixed));
-    let mut snap = None;
     let mut ticker = tokio::time::interval(Duration::from_millis(5));
-    loop {
+    let snap = loop {
         ticker.tick().await;
         let s = dl.snapshot();
         let running = matches!(
             s.state,
             State::Probing | State::Downloading | State::Completing
         );
-        snap = Some(s);
         if !running {
-            break;
+            break s;
         }
-    }
-    let snap = snap.unwrap();
+    };
     let out = dl.wait().await.expect("download succeeds after retries");
     assert_eq!(content_len(&out.path, 4), Some(2 << 20));
     assert!(snap.retries >= 3, "retries counted: {}", snap.retries);

@@ -283,15 +283,11 @@ async fn content_range_end_mismatch_fails_safely() {
                 let resp = if req.contains("Range: bytes=") {
                     // Claim a shorter range than requested.
                     let chunk = &body[0..100];
-                    let mut r = format!(
-                        "HTTP/1.1 206 Partial Content\r\nContent-Length: 100\r\nContent-Range: bytes 0-99/8192\r\nAccept-Ranges: bytes\r\nConnection: close\r\n\r\n"
-                    ).into_bytes();
+                    let mut r = b"HTTP/1.1 206 Partial Content\r\nContent-Length: 100\r\nContent-Range: bytes 0-99/8192\r\nAccept-Ranges: bytes\r\nConnection: close\r\n\r\n".to_vec();
                     r.extend_from_slice(chunk);
                     r
                 } else {
-                    let mut r = format!(
-                        "HTTP/1.1 200 OK\r\nContent-Length: 8192\r\nAccept-Ranges: bytes\r\nConnection: close\r\n\r\n"
-                    ).into_bytes();
+                    let mut r = b"HTTP/1.1 200 OK\r\nContent-Length: 8192\r\nAccept-Ranges: bytes\r\nConnection: close\r\n\r\n".to_vec();
                     r.extend_from_slice(&body);
                     r
                 };
@@ -365,7 +361,7 @@ async fn resume_without_reliable_validator_fails_safely() {
                 let chunk = &body[start..=end];
                 let mut count = served.lock().await;
                 *count += 1;
-                let c = *count;
+                let _c = *count;
                 drop(count);
                 // First response: send only partial data then close to force interruption.
                 let resp_head = if range.is_some() {
@@ -386,7 +382,6 @@ async fn resume_without_reliable_validator_fails_safely() {
                 // Always send a small part then drop: keeps download partial (no state can complete),
                 // so resume guard can be exercised. Server provides no ETag/Last-Modified.
                 let _ = s.write_all(&chunk[..chunk.len().min(128 * 1024)]).await;
-                return;
             });
         }
     });
@@ -492,9 +487,9 @@ async fn last_modified_change_on_resume_fails_safely() {
             .map(|i| (i % 251) as u8)
             .collect::<Vec<u8>>(),
     );
+    type ResumeReqs = Arc<AsyncMutex<Vec<(Option<String>, Option<String>)>>>;
     let allow_resume = Arc::new(AtomicBool::new(false));
-    let resume_reqs: Arc<AsyncMutex<Vec<(Option<String>, Option<String>)>>> =
-        Arc::new(AsyncMutex::new(Vec::new())); // (If-Range, Range)
+    let resume_reqs: ResumeReqs = Arc::new(AsyncMutex::new(Vec::new())); // (If-Range, Range)
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = listener.local_addr().unwrap().port();
     let body2 = body.clone();
@@ -645,9 +640,9 @@ async fn last_modified_change_without_strong_etag_fails_safely() {
             .map(|i| (i % 251) as u8)
             .collect::<Vec<u8>>(),
     );
+    type ResumeReqs = Arc<AsyncMutex<Vec<(Option<String>, Option<String>)>>>;
     let allow_resume = Arc::new(AtomicBool::new(false));
-    let resume_reqs: Arc<AsyncMutex<Vec<(Option<String>, Option<String>)>>> =
-        Arc::new(AsyncMutex::new(Vec::new()));
+    let resume_reqs: ResumeReqs = Arc::new(AsyncMutex::new(Vec::new()));
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = listener.local_addr().unwrap().port();
     let body2 = body.clone();
@@ -951,10 +946,10 @@ async fn cross_version_segment_mixing_fails_safely() {
                 let mut range = None;
                 for l in req.lines() {
                     let l = l.trim();
-                    if let Some((k, v)) = l.split_once(':') {
-                        if k.eq_ignore_ascii_case("Range") {
-                            range = Some(v.trim().to_string());
-                        }
+                    if let Some((k, v)) = l.split_once(':')
+                        && k.eq_ignore_ascii_case("Range")
+                    {
+                        range = Some(v.trim().to_string());
                     }
                 }
                 let mut c = hits.lock().await;
@@ -1036,9 +1031,9 @@ async fn strong_etag_same_origin_resume_uses_if_range_and_206() {
             .map(|i| (i % 251) as u8)
             .collect::<Vec<u8>>(),
     );
+    type ResumeReqs = Arc<AsyncMutex<Vec<(Option<String>, Option<String>)>>>;
     let allow_resume = Arc::new(AtomicBool::new(false));
-    let resume_reqs: Arc<AsyncMutex<Vec<(Option<String>, Option<String>)>>> =
-        Arc::new(AsyncMutex::new(Vec::new()));
+    let resume_reqs: ResumeReqs = Arc::new(AsyncMutex::new(Vec::new()));
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = listener.local_addr().unwrap().port();
     let body2 = body.clone();
@@ -1887,10 +1882,10 @@ async fn strong_last_modified_without_etag_same_representation_fails_safely() {
                 let mut range = None;
                 for l in req.lines() {
                     let l = l.trim();
-                    if let Some((k, v)) = l.split_once(':') {
-                        if k.eq_ignore_ascii_case("Range") {
-                            range = Some(v.trim().to_string());
-                        }
+                    if let Some((k, v)) = l.split_once(':')
+                        && k.eq_ignore_ascii_case("Range")
+                    {
+                        range = Some(v.trim().to_string());
                     }
                 }
                 let resumed = allow_resume.load(AtomicOrdering::SeqCst);
@@ -2024,10 +2019,10 @@ async fn strong_last_modified_changed_representation_fails_safely() {
                 let mut range = None;
                 for l in req.lines() {
                     let l = l.trim();
-                    if let Some((k, v)) = l.split_once(':') {
-                        if k.eq_ignore_ascii_case("Range") {
-                            range = Some(v.trim().to_string());
-                        }
+                    if let Some((k, v)) = l.split_once(':')
+                        && k.eq_ignore_ascii_case("Range")
+                    {
+                        range = Some(v.trim().to_string());
                     }
                 }
                 let resumed = allow_resume.load(AtomicOrdering::SeqCst);
@@ -2178,10 +2173,10 @@ async fn lm_only_unchanged_last_modified_changed_content_200_fails_safely() {
                 let mut range = None;
                 for l in req.lines() {
                     let l = l.trim();
-                    if let Some((k, v)) = l.split_once(':') {
-                        if k.eq_ignore_ascii_case("Range") {
-                            range = Some(v.trim().to_string());
-                        }
+                    if let Some((k, v)) = l.split_once(':')
+                        && k.eq_ignore_ascii_case("Range")
+                    {
+                        range = Some(v.trim().to_string());
                     }
                 }
                 let resumed = allow_resume.load(AtomicOrdering::SeqCst);
@@ -2351,10 +2346,10 @@ async fn lm_only_unchanged_last_modified_changed_content_206_fails_safely() {
                 let mut range = None;
                 for l in req.lines() {
                     let l = l.trim();
-                    if let Some((k, v)) = l.split_once(':') {
-                        if k.eq_ignore_ascii_case("Range") {
-                            range = Some(v.trim().to_string());
-                        }
+                    if let Some((k, v)) = l.split_once(':')
+                        && k.eq_ignore_ascii_case("Range")
+                    {
+                        range = Some(v.trim().to_string());
                     }
                 }
                 let resumed = allow_resume.load(AtomicOrdering::SeqCst);
@@ -2542,10 +2537,10 @@ async fn fresh_lm_only_unchanged_last_modified_multi_connection_206_fails_safely
                 let mut range = None;
                 for l in req.lines() {
                     let l = l.trim();
-                    if let Some((k, v)) = l.split_once(':') {
-                        if k.eq_ignore_ascii_case("Range") {
-                            range = Some(v.trim().to_string());
-                        }
+                    if let Some((k, v)) = l.split_once(':')
+                        && k.eq_ignore_ascii_case("Range")
+                    {
+                        range = Some(v.trim().to_string());
                     }
                 }
                 // First ranged request serves v1 partially then flips to v2 for subsequent requests.
@@ -2677,10 +2672,10 @@ async fn lm_only_unchanged_last_modified_multi_connection_fails_safely() {
                 let mut range = None;
                 for l in req.lines() {
                     let l = l.trim();
-                    if let Some((k, v)) = l.split_once(':') {
-                        if k.eq_ignore_ascii_case("Range") {
-                            range = Some(v.trim().to_string());
-                        }
+                    if let Some((k, v)) = l.split_once(':')
+                        && k.eq_ignore_ascii_case("Range")
+                    {
+                        range = Some(v.trim().to_string());
                     }
                 }
                 let resumed = allow_resume.load(AtomicOrdering::SeqCst);
@@ -2876,10 +2871,10 @@ async fn group_b_short_body_segmented_range_fails_no_false_complete() {
                 let mut range = None;
                 for l in req.lines() {
                     let l = l.trim();
-                    if let Some((k, v)) = l.split_once(':') {
-                        if k.eq_ignore_ascii_case("Range") {
-                            range = Some(v.trim().to_string());
-                        }
+                    if let Some((k, v)) = l.split_once(':')
+                        && k.eq_ignore_ascii_case("Range")
+                    {
+                        range = Some(v.trim().to_string());
                     }
                 }
                 if let Some(r) = range.as_ref().and_then(|r| r.strip_prefix("bytes=")) {
@@ -3066,10 +3061,10 @@ async fn group_b_write_failure_does_not_mark_completed() {
                 let mut range = None;
                 for l in req.lines() {
                     let l = l.trim();
-                    if let Some((k, v)) = l.split_once(':') {
-                        if k.eq_ignore_ascii_case("Range") {
-                            range = Some(v.trim().to_string());
-                        }
+                    if let Some((k, v)) = l.split_once(':')
+                        && k.eq_ignore_ascii_case("Range")
+                    {
+                        range = Some(v.trim().to_string());
                     }
                 }
                 let (start, end) =
@@ -3155,10 +3150,10 @@ async fn group_b_flush_failure_does_not_mark_completed() {
                 let mut range = None;
                 for l in req.lines() {
                     let l = l.trim();
-                    if let Some((k, v)) = l.split_once(':') {
-                        if k.eq_ignore_ascii_case("Range") {
-                            range = Some(v.trim().to_string());
-                        }
+                    if let Some((k, v)) = l.split_once(':')
+                        && k.eq_ignore_ascii_case("Range")
+                    {
+                        range = Some(v.trim().to_string());
                     }
                 }
                 let (start, end) =
@@ -3330,10 +3325,10 @@ async fn group_b_conn_limit_256_cap_is_respected_and_257_clamped() {
                 let mut range = None;
                 for l in req.lines() {
                     let l = l.trim();
-                    if let Some((k, v)) = l.split_once(':') {
-                        if k.eq_ignore_ascii_case("Range") {
-                            range = Some(v.trim().to_string());
-                        }
+                    if let Some((k, v)) = l.split_once(':')
+                        && k.eq_ignore_ascii_case("Range")
+                    {
+                        range = Some(v.trim().to_string());
                     }
                 }
                 let (start, end) =

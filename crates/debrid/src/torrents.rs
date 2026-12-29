@@ -863,7 +863,7 @@ pub(crate) fn ad_status(m: &AdMagnet) -> Option<Status> {
     use ServiceFault as F;
     match m.status_code {
         0..=3 => Some(Status::Working {
-            progress: (m.size > 0).then(|| m.downloaded as f32 / m.size as f32),
+            progress: (m.size > 0).then_some(m.downloaded as f32 / m.size as f32),
             what: m.status.to_lowercase(),
         }),
         4 => None,

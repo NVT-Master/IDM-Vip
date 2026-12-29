@@ -6000,7 +6000,7 @@ impl App {
             .filter(|i| i.live.is_some())
             .filter_map(|i| i.size.map(|s| (i.downloaded, s)))
             .fold((0u64, 0u64), |(d, t), (di, si)| (d + di.min(si), t + si));
-        (total > 0).then(|| done as f64 / total as f64)
+        (total > 0).then_some(done as f64 / total as f64)
     }
 
     /// Close every open menu (the bar's or a context menu) and hide its windows: the main

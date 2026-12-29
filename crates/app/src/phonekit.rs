@@ -3626,143 +3626,6 @@ pub fn scroll<R>(
     out
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn frame(ctx: &egui::Context, t: f64, mut f: impl FnMut(&egui::Context)) {
-        let input = egui::RawInput {
-            time: Some(t),
-            ..Default::default()
-        };
-        let mut out = ctx.run_pass(input, |ctx| f(ctx));
-        out.textures_delta.clear();
-    }
-
-    /// A short wait shows no loader; a longer one shows it after 300 ms and keeps it 500 ms at
-    /// least, even when the work ends just after.
-    #[test]
-    fn the_gate_waits_then_holds() {
-        let ctx = egui::Context::default();
-        let id = Id::unique("g");
-        let mut seen = Vec::new();
-        for (t, busy) in [
-            (0.0, true),
-            (0.2, true),
-            (0.25, false),
-            (0.5, false),
-            (1.0, true),
-            (1.29, true),
-            (1.31, true),
-            (1.4, false),
-            (1.7, false),
-            (1.82, false),
-        ] {
-            frame(&ctx, t, |ctx| seen.push(gate(ctx, id, busy)));
-        }
-        assert_eq!(
-            seen,
-            [
-                false, false, false, false, false, false, true, true, true, false
-            ]
-        );
-    }
-
-    /// A list follows the finger one to one on a slow phone (a frame every 0.1 s), the lift's
-    /// frame included, and flings on after it; the first swipe works without an earlier touch.
-    #[test]
-    fn a_list_follows_the_finger_and_flings() {
-        use egui::{Event, PointerButton, TouchDeviceId, TouchId, TouchPhase};
-        let ctx = egui::Context::default();
-        let touch = |phase, y: f32| Event::Touch {
-            device_id: TouchDeviceId(1),
-            id: TouchId(0),
-            phase,
-            pos: pos2(200.0, y),
-            force: None,
-        };
-        let press = |pressed, y: f32| Event::PointerButton {
-            pos: pos2(200.0, y),
-            button: PointerButton::Primary,
-            pressed,
-            modifiers: egui::Modifiers::NONE,
-        };
-        let moved = |y: f32| {
-            vec![
-                touch(TouchPhase::Move, y),
-                Event::PointerMoved(pos2(200.0, y)),
-            ]
-        };
-        let mut lift = moved(100.0);
-        lift.extend([
-            touch(TouchPhase::End, 100.0),
-            press(false, 100.0),
-            Event::PointerGone,
-        ]);
-        let frames: Vec<(f64, Vec<Event>)> = vec![
-            (0.0, vec![]),
-            (0.1, vec![]),
-            (
-                0.2,
-                vec![
-                    touch(TouchPhase::Start, 700.0),
-                    Event::PointerMoved(pos2(200.0, 700.0)),
-                    press(true, 700.0),
-                ],
-            ),
-            (0.3, moved(500.0)),
-            (0.4, moved(300.0)),
-            (0.5, lift),
-            (0.6, vec![]),
-        ];
-        let mut offsets = Vec::new();
-        for (t, events) in frames {
-            let input = egui::RawInput {
-                time: Some(t),
-                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(400.0, 800.0))),
-                events,
-                ..Default::default()
-            };
-            let mut now = 0.0;
-            let mut out = ctx.run_ui(input, |ui| {
-                let out = scroll(
-                    ui,
-                    Id::unique("t-scroll"),
-                    egui::ScrollArea::vertical().auto_shrink([false, false]),
-                    |ui| {
-                        for _ in 0..100 {
-                            ui.allocate_exact_size(vec2(300.0, 50.0), Sense::click());
-                        }
-                    },
-                );
-                now = out.state.clamped_offset().y;
-            });
-            offsets.push(now);
-            out.textures_delta.clear();
-        }
-        // Frames: two quiet, the press, 200 and 200 more, the last 200 with the lift, a coast.
-        assert_eq!(&offsets[..6], &[0.0, 0.0, 0.0, 200.0, 400.0, 600.0]);
-        assert!(offsets[6] > 700.0, "{offsets:?}");
-    }
-
-    /// The type roles grow with the font scale; line heights with them.
-    #[test]
-    fn text_scales_with_the_font_size() {
-        set_text_scale(1.0);
-        let base = Type::BodyLarge.line();
-        set_text_scale(2.0);
-        let big = Type::BodyLarge.line();
-        set_text_scale(5.0);
-        let capped = Type::BodyLarge.line();
-        set_text_scale(1.0);
-        if cfg!(target_os = "android") || std::env::var_os("MDM_FONT_SCALE").is_none() {
-            assert_eq!(base, 24.0);
-            assert_eq!(big, 48.0);
-            assert_eq!(capped, 48.0);
-        }
-    }
-}
-
 // --- B ---------------------------------------------------------------------------------------
 // Agent B's parts (a download's screens): the lead reconciles them with the kit above.
 
@@ -4660,4 +4523,141 @@ pub fn nav_rail(ui: &mut Ui, rect: Rect, id: Id, dests: &[Dest], chosen: usize) 
         }
     }
     picked
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn frame(ctx: &egui::Context, t: f64, mut f: impl FnMut(&egui::Context)) {
+        let input = egui::RawInput {
+            time: Some(t),
+            ..Default::default()
+        };
+        let mut out = ctx.run_pass(input, |ctx| f(ctx));
+        out.textures_delta.clear();
+    }
+
+    /// A short wait shows no loader; a longer one shows it after 300 ms and keeps it 500 ms at
+    /// least, even when the work ends just after.
+    #[test]
+    fn the_gate_waits_then_holds() {
+        let ctx = egui::Context::default();
+        let id = Id::unique("g");
+        let mut seen = Vec::new();
+        for (t, busy) in [
+            (0.0, true),
+            (0.2, true),
+            (0.25, false),
+            (0.5, false),
+            (1.0, true),
+            (1.29, true),
+            (1.31, true),
+            (1.4, false),
+            (1.7, false),
+            (1.82, false),
+        ] {
+            frame(&ctx, t, |ctx| seen.push(gate(ctx, id, busy)));
+        }
+        assert_eq!(
+            seen,
+            [
+                false, false, false, false, false, false, true, true, true, false
+            ]
+        );
+    }
+
+    /// A list follows the finger one to one on a slow phone (a frame every 0.1 s), the lift's
+    /// frame included, and flings on after it; the first swipe works without an earlier touch.
+    #[test]
+    fn a_list_follows_the_finger_and_flings() {
+        use egui::{Event, PointerButton, TouchDeviceId, TouchId, TouchPhase};
+        let ctx = egui::Context::default();
+        let touch = |phase, y: f32| Event::Touch {
+            device_id: TouchDeviceId(1),
+            id: TouchId(0),
+            phase,
+            pos: pos2(200.0, y),
+            force: None,
+        };
+        let press = |pressed, y: f32| Event::PointerButton {
+            pos: pos2(200.0, y),
+            button: PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        let moved = |y: f32| {
+            vec![
+                touch(TouchPhase::Move, y),
+                Event::PointerMoved(pos2(200.0, y)),
+            ]
+        };
+        let mut lift = moved(100.0);
+        lift.extend([
+            touch(TouchPhase::End, 100.0),
+            press(false, 100.0),
+            Event::PointerGone,
+        ]);
+        let frames: Vec<(f64, Vec<Event>)> = vec![
+            (0.0, vec![]),
+            (0.1, vec![]),
+            (
+                0.2,
+                vec![
+                    touch(TouchPhase::Start, 700.0),
+                    Event::PointerMoved(pos2(200.0, 700.0)),
+                    press(true, 700.0),
+                ],
+            ),
+            (0.3, moved(500.0)),
+            (0.4, moved(300.0)),
+            (0.5, lift),
+            (0.6, vec![]),
+        ];
+        let mut offsets = Vec::new();
+        for (t, events) in frames {
+            let input = egui::RawInput {
+                time: Some(t),
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(400.0, 800.0))),
+                events,
+                ..Default::default()
+            };
+            let mut now = 0.0;
+            let mut out = ctx.run_ui(input, |ui| {
+                let out = scroll(
+                    ui,
+                    Id::unique("t-scroll"),
+                    egui::ScrollArea::vertical().auto_shrink([false, false]),
+                    |ui| {
+                        for _ in 0..100 {
+                            ui.allocate_exact_size(vec2(300.0, 50.0), Sense::click());
+                        }
+                    },
+                );
+                now = out.state.clamped_offset().y;
+            });
+            offsets.push(now);
+            out.textures_delta.clear();
+        }
+        // Frames: two quiet, the press, 200 and 200 more, the last 200 with the lift, a coast.
+        assert_eq!(&offsets[..6], &[0.0, 0.0, 0.0, 200.0, 400.0, 600.0]);
+        assert!(offsets[6] > 700.0, "{offsets:?}");
+    }
+
+    /// The type roles grow with the font scale; line heights with them.
+    #[test]
+    fn text_scales_with_the_font_size() {
+        set_text_scale(1.0);
+        let base = Type::BodyLarge.line();
+        set_text_scale(2.0);
+        let big = Type::BodyLarge.line();
+        set_text_scale(5.0);
+        let capped = Type::BodyLarge.line();
+        set_text_scale(1.0);
+        if cfg!(target_os = "android") || std::env::var_os("MDM_FONT_SCALE").is_none() {
+            assert_eq!(base, 24.0);
+            assert_eq!(big, 48.0);
+            assert_eq!(capped, 48.0);
+        }
+    }
 }

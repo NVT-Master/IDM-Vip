@@ -126,7 +126,7 @@ The options an add takes, as aria2 writes them:
 | `dir`, `out` | The folder (a whole path) and the file's name (a plain name: a folder in it is left out). |
 | `header` | Headers sent with the download's requests (`Cookie: …` among them); a `Referer` or `User-Agent` header goes as those. |
 | `referer`, `user-agent` | Sent with its requests (`referer` `*`: the address itself). |
-| `split`, `max-connection-per-server` | Its number of connections (the smaller of the two), within MDM's limit (32, or 128 when Options allow more). |
+| `split`, `max-connection-per-server` | Its number of connections (the smaller of the two), within MDM's limit (32, or 256 when Options allow more). |
 | `all-proxy`, `http-proxy`, `https-proxy` | Its own HTTP proxy, instead of Options'. |
 | `max-download-limit` | Its own speed limit. |
 | `pause` | Added paused. |

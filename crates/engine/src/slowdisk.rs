@@ -128,13 +128,12 @@ impl SlowDisk {
         if let Some(kind) = f.fail_write {
             return Some(std::io::Error::new(kind, "injected write failure"));
         }
-        if let Some(after) = f.fail_write_after {
-            if f.write_calls > after {
-                return Some(std::io::Error::new(
-                    std::io::ErrorKind::Other,
-                    "injected write failure after N calls",
-                ));
-            }
+        if let Some(after) = f.fail_write_after
+            && f.write_calls > after
+        {
+            return Some(std::io::Error::other(
+                "injected write failure after N calls",
+            ));
         }
         None
     }
