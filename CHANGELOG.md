@@ -720,6 +720,26 @@ These changes come in version 0.6.0.
 - A download started in the browser (a video's download button, a link, a magnet or .torrent) now opens only its dialog when the main window is hidden or minimized, instead of always bringing the full window up.
 
 
+## [0.5.3] - 2026-12-31
+
+IDM VIP V2 build on top of Mister Download Manager 0.5.2: more connections, an adaptive connection mode, and more reliable resume on hosts that do not send an ETag. This is an unofficial fork build; the browser add-on store links and in-app update channel still point at the upstream project, so this release is for manual download.
+
+### Added
+
+- **Up to 256 connections** when "Allow more than 32 connections" is on (the old ceiling was 128 in the VIP build); a fresh VIP profile asks for 128, while an existing saved profile keeps its old fixed limit until changed.
+- **Adaptive connection mode**: starts with a few connections, ramps up only while bytes keep arriving and no retry happens, and holds on stalls; available in Options and from the CLI with `--adaptive`.
+- The CLI's JSON progress events report the requested connection count, and the aria2 RPC active-connection count follows the real one.
+
+### Fixed
+
+- **Resume on servers without an ETag** (Google Drive's file host, many CDNs): a strong `Last-Modified` validator is accepted again, the `If-Range` answer must echo the validator that was sent, and the bytes already on disk are overlap-checked before a retried range is joined. A changed file or a digest mismatch still fails safe instead of mixing two versions.
+- A finished file found damaged by the archive check can be repaired by resuming only the missing range again on `Last-Modified`-only servers.
+- The English translation catalog and the connection-limit help text match the 256 ceiling, so the catalog CI check passes.
+
+### Internal
+
+- The full workspace test suite is green on Linux (2492 tests), including the Drive, unlock, resume and reliability suites; formatting, Clippy with `-D warnings`, the CI analyzer tests and the extension logic tests pass.
+
 ## [0.5.2] - 2026-11-09
 
 A big fixes release: YouTube and video downloads, crashes and freezes, downloads on slow disks, the Mac helper, plus a Safari extension, far more file types and a few new columns and options.
