@@ -206,10 +206,7 @@ impl Validators {
     }
 
     /// The `If-Range` value for a request to `host`: the ETag only to the host that issued it,
-    /// else the date. Note: Last-Modified alone is not sufficient byte-identity proof (LM/size can
-    /// stay the same while bytes change). LM may be sent as `If-Range`, but LM-only is not accepted
-    /// as byte-identity proof for resume/segment acceptance (resume guard and runtime validators
-    /// require strong same-host ETag or trusted digest proof).
+    /// else the (strong) date.
     pub fn if_range(&self, host: Option<&str>) -> Option<&str> {
         self.etag
             .as_deref()

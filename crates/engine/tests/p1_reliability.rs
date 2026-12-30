@@ -25,6 +25,11 @@ fn fast_opts() -> Options {
     }
 }
 
+/// Keep a partial response open so the test can cancel mid-download and keep its state file.
+async fn hold_partial() -> ! {
+    std::future::pending().await
+}
+
 fn content_len(path: &std::path::Path, seed: u64) -> Option<u64> {
     use std::io::Read;
     let mut file = std::fs::File::open(path).ok()?;
@@ -379,9 +384,10 @@ async fn resume_without_reliable_validator_fails_safely() {
                     )
                 };
                 let _ = s.write_all(resp_head.as_bytes()).await;
-                // Always send a small part then drop: keeps download partial (no state can complete),
+                // Always send a small part then hold: keeps download partial (no state can complete),
                 // so resume guard can be exercised. Server provides no ETag/Last-Modified.
                 let _ = s.write_all(&chunk[..chunk.len().min(128 * 1024)]).await;
+                hold_partial().await;
             });
         }
     });
@@ -560,7 +566,7 @@ async fn last_modified_change_on_resume_fails_safely() {
                 let _ = s.write_all(head.as_bytes()).await;
                 if !resumed {
                     let _ = s.write_all(&chunk[..chunk.len().min(128 * 1024)]).await;
-                    return;
+                    hold_partial().await;
                 }
                 let _ = s.write_all(chunk).await;
                 let _ = s.shutdown().await;
@@ -713,7 +719,7 @@ async fn last_modified_change_without_strong_etag_fails_safely() {
                 let _ = s.write_all(head.as_bytes()).await;
                 if !resumed {
                     let _ = s.write_all(&chunk[..chunk.len().min(128 * 1024)]).await;
-                    return;
+                    hold_partial().await;
                 }
                 let _ = s.write_all(chunk).await;
                 let _ = s.shutdown().await;
@@ -851,7 +857,7 @@ async fn file_replaced_between_sessions_fails_safely() {
                 let _ = s.write_all(head.as_bytes()).await;
                 if nreq == 1 {
                     let _ = s.write_all(&chunk[..chunk.len().min(128 * 1024)]).await;
-                    return;
+                    hold_partial().await;
                 }
                 let _ = s.write_all(chunk).await;
                 let _ = s.shutdown().await;
@@ -1097,7 +1103,7 @@ async fn strong_etag_same_origin_resume_uses_if_range_and_206() {
                 let _ = s.write_all(head.as_bytes()).await;
                 if !resumed {
                     let _ = s.write_all(&chunk[..chunk.len().min(128 * 1024)]).await;
-                    return;
+                    hold_partial().await;
                 }
                 let _ = s.write_all(chunk).await;
                 let _ = s.shutdown().await;
@@ -1448,7 +1454,7 @@ async fn range_206_with_mismatched_etag_fails_safely() {
                 let _ = s.write_all(head.as_bytes()).await;
                 if !resumed {
                     let _ = s.write_all(&chunk[..chunk.len().min(128 * 1024)]).await;
-                    return;
+                    hold_partial().await;
                 }
                 let _ = s.write_all(chunk).await;
                 let _ = s.shutdown().await;
@@ -1921,7 +1927,7 @@ async fn strong_last_modified_without_etag_same_representation_fails_safely() {
                 let _ = s.write_all(head.as_bytes()).await;
                 if !resumed {
                     let _ = s.write_all(&chunk[..chunk.len().min(128 * 1024)]).await;
-                    return;
+                    hold_partial().await;
                 }
                 let _ = s.write_all(chunk).await;
                 let _ = s.shutdown().await;
@@ -2069,7 +2075,7 @@ async fn strong_last_modified_changed_representation_fails_safely() {
                 let _ = s.write_all(head.as_bytes()).await;
                 if !resumed {
                     let _ = s.write_all(&chunk[..chunk.len().min(128 * 1024)]).await;
-                    return;
+                    hold_partial().await;
                 }
                 let _ = s.write_all(chunk).await;
                 let _ = s.shutdown().await;
@@ -2215,8 +2221,7 @@ async fn lm_only_unchanged_last_modified_changed_content_200_fails_safely() {
                     let _ = s.write_all(head.as_bytes()).await;
                     let send = chunk.len().min(128 * 1024);
                     let _ = s.write_all(&chunk[..send]).await;
-                    let _ = s.shutdown().await;
-                    return;
+                    hold_partial().await;
                 }
                 // Resume: return 200 full body with SAME LM/size but DIFFERENT content (v2).
                 let head = format!(
@@ -2379,6 +2384,7 @@ async fn lm_only_unchanged_last_modified_changed_content_206_fails_safely() {
                     if !resumed {
                         let send = chunk.len().min(128 * 1024);
                         let _ = s.write_all(&chunk[..send]).await;
+                        hold_partial().await;
                     } else {
                         let _ = s.write_all(chunk).await;
                     }
@@ -2395,6 +2401,7 @@ async fn lm_only_unchanged_last_modified_changed_content_206_fails_safely() {
                 if !resumed {
                     let send = body.len().min(128 * 1024);
                     let _ = s.write_all(&body[..send]).await;
+                    hold_partial().await;
                 } else {
                     let _ = s.write_all(body).await;
                 }
@@ -2713,6 +2720,7 @@ async fn lm_only_unchanged_last_modified_multi_connection_fails_safely() {
                 if !resumed {
                     let send = chunk.len().min(128 * 1024);
                     let _ = s.write_all(&chunk[..send]).await;
+                    hold_partial().await;
                 } else {
                     let _ = s.write_all(chunk).await;
                 }

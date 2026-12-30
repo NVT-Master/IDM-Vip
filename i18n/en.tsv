@@ -5667,7 +5667,7 @@
 #. the phone's duplicate-link sheet: under "Download it again with a new name"
 	The new file gets a number: name (1)	The new file gets a number: name (1)
 #. text in requestedit.rs
-#. Site rule / a download's Connection settings: the number of connections typed is out of range; {max} is 32 (or 128)
+#. Site rule / a download's Connection settings: the number of connections typed is out of range; {max} is 32 (or 256)
 	The number of connections must be from 1 to {max}	The number of connections must be from 1 to {max}
 #. text in torrent_ownership.rs
 #. error when a torrent's output folder path cannot be used

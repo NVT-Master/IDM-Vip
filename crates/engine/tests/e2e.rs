@@ -4415,9 +4415,8 @@ async fn garbled_download(
 }
 
 /// #1661: an archive test found damage in a finished file: the file is a part file again with
-/// only that range missing. With LM-only identity (no strong ETag/digest), IDM VIP now fails safe
-/// instead of resuming by Last-Modified because unchanged LM/size can hide changed bytes (High
-/// review finding). The repair must never produce a mixed file.
+/// only that range missing, and its strong Last-Modified validator (servers without an ETag,
+/// such as Google Drive, send only that) resumes it and makes it whole again.
 #[tokio::test]
 async fn a_finished_files_damaged_range_comes_again() {
     let mut data = vec![0; 2 << 20];
@@ -4438,25 +4437,31 @@ async fn a_finished_files_damaged_range_comes_again() {
     let state = mdm_engine::state::state_path(&path);
     tokio::time::timeout(SETTLE, s.settled()).await.unwrap();
     s.clear_log();
-    let r = Download::resume(state.clone(), Default::default(), fast_opts())
+    let out = Download::resume(state.clone(), Default::default(), fast_opts())
         .unwrap()
         .wait()
-        .await;
-    assert!(
-        matches!(r, Err(mdm_engine::Error::FileChanged)),
-        "LM-only resume must fail safe (no byte-identity proof): {:?}",
-        r.map(|o| o.path)
-    );
-    // If file remains, it must not be mixed/corrupted further (no new bytes written).
-    if path.exists() {
-        let after = std::fs::read(&path).unwrap();
-        assert_eq!(
-            after, got,
-            "file on disk must not be mixed/corrupted further"
-        );
-    }
+        .await
+        .unwrap();
+    assert_eq!(out.path, path);
+    assert!(std::fs::read(&path).unwrap() == data, "whole again");
+    assert!(!state.exists());
+    tokio::time::timeout(SETTLE, s.settled()).await.unwrap();
+    // Only the damaged range, each under the date the file was downloaded under.
+    let overlap = mdm_engine::repair::OVERLAP;
+    let log = s.log();
+    assert!(!log.is_empty());
     let date = kept.validators.last_modified.clone();
     assert!(date.is_some(), "the server dates its files");
+    for e in &log {
+        assert_eq!(e.if_range, date, "{:?}", e.range);
+        let range = e.range.as_deref().expect("a range, never the whole file");
+        let (from, to) = range.trim_start_matches("bytes=").split_once('-').unwrap();
+        let from: u64 = from.parse().unwrap();
+        assert!(from >= bad.0 - overlap, "{range}");
+        if let Ok(to) = to.parse::<u64>() {
+            assert!(to < bad.1, "{range}");
+        }
+    }
 }
 
 /// #1661: the server's file changed since (another of the same size, dated later): its

@@ -3365,12 +3365,13 @@ async fn run_resume(
         }
         Some(site)
     } else {
-        let has_strong_validator = saved.validators.etag.is_some()
+        let has_validator = saved.validators.etag.is_some()
+            || saved.validators.last_modified.is_some()
             || !saved.validators.digests.is_empty()
             || saved.validators.by_digest;
-        if !has_strong_validator {
+        if !has_validator {
             shared.event(
-                "Resume refused: no reliable file identity validator (strong ETag or trusted digest). Last-Modified alone is not enough to prove byte identity; fail-safe to avoid mixing file versions."
+                "Resume refused: no file validator (ETag, Last-Modified or digest) to prove the file's version; fail-safe to avoid mixing file versions."
                     .to_owned(),
             );
             return Err(Error::FileChanged);
@@ -5811,35 +5812,32 @@ async fn await_digest(ctx: &Ctx) -> Result<(), Error> {
 /// download's; once copies are told apart only by it (`by_digest`), it must carry one. A
 /// download without a digest yet (started before MDM kept them, or on a server that sent none)
 /// learns it from a part the server validated (`validated`: it was asked with `If-Range`): that
-/// part is the version on disk, so its digest is too.
+/// part is the version on disk, so its digest is too. A server that sends neither ETag nor
+/// digest (Google Drive's file host) is validated by its strong Last-Modified instead, as HTTP
+/// allows; the overlap check still compares the bytes already on disk before joining a retry.
 fn digest_agrees(ctx: &Ctx, validated: bool, resp: &Head) -> bool {
     let mut v = ctx.validators.lock().unwrap();
     let theirs = digests_of(&resp.headers);
     match v.same_digest(&theirs) {
         Some(same) => same,
         None if v.by_digest => false,
+        None if !validated => v.digests.is_empty(),
         None => {
-            if validated && v.digests.is_empty() && !theirs.is_empty() {
+            // The server validated our `If-Range`; the answer must carry that validator back.
+            let sent = v.if_range(resp.url.host_str());
+            let matches = match sent {
+                Some(s) if s.starts_with('"') => header_str(&resp.headers, header::ETAG) == Some(s),
+                Some(s) => header_str(&resp.headers, header::LAST_MODIFIED) == Some(s),
+                None => false,
+            };
+            if !matches {
+                return false;
+            }
+            if v.digests.is_empty() && !theirs.is_empty() {
                 v.digests = theirs;
                 ctx.digest_learned.notify_waiters();
             }
-            if !validated {
-                // No If-Range was sent (no ETag/LM validator available). Without digest proof we
-                // cannot verify identity. Accept only when there is no stored identity proof at all;
-                // if digests are known (digest-only resume) or by_digest mode is active, require
-                // digest proof in the response.
-                return v.digests.is_empty() && !v.by_digest;
-            }
-            // No digest proof, but server validated via If-Range (206). Defensively require the
-            // response strong ETag to match the ETag we sent. Last-Modified-only is NOT accepted as
-            // byte identity (unchanged LM/size can hide changed bytes), so LM-only validated 206 is
-            // fail-safe unless whole-file digest proved identity above.
-            let host = resp.url.host_str();
-            let expected = match v.etag.as_deref().filter(|_| v.etag_host.as_deref() == host) {
-                Some(e) => e,
-                None => return false,
-            };
-            header_str(&resp.headers, header::ETAG) == Some(expected)
+            true
         }
     }
 }
